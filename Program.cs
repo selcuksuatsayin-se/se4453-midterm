@@ -1,16 +1,39 @@
-﻿using Npgsql;
+﻿using Azure.Identity;
+using Azure.Security.KeyVault.Secrets;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// appsettings.json içinden connection string'i çek
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+string connectionString;
+
+if (builder.Environment.IsDevelopment())
+{
+    connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+}
+else
+{
+    var keyVaultUrl = builder.Configuration["KeyVaultUrl"];   
+    var secretName = "DbConnection";
+
+    var secretClient = new SecretClient(new Uri(keyVaultUrl!), new DefaultAzureCredential());
+    KeyVaultSecret secret = secretClient.GetSecret(secretName);
+    connectionString = secret.Value;
+}
+
 
 var app = builder.Build();
 
-// Basit health-check
 app.MapGet("/", () => "API is running");
 
-// Ödevde istenen /hello endpoint'i
+app.MapGet("/debug-conn", () =>
+{
+    var preview = connectionString?.Length > 80
+        ? connectionString.Substring(0, 80) + "..."
+        : connectionString ?? "null";
+
+    return Results.Text(preview);
+});
+
 app.MapGet("/hello", async () =>
 {
     await using var conn = new NpgsqlConnection(connectionString);
@@ -19,20 +42,19 @@ app.MapGet("/hello", async () =>
     {
         await conn.OpenAsync();
 
-        // Basit bir sorgu: sunucu zamanı
         await using var cmd = new NpgsqlCommand("SELECT NOW()", conn);
         var dbTime = await cmd.ExecuteScalarAsync();
 
         return Results.Ok(new
         {
-            message = "Hello from /hello endpoint 👋",
+            message = "/hello endpoint working",
             databaseConnection = "OK",
-            dbTime
+            dbTime,
+            usedConnectionString = connectionString
         });
     }
     catch (Exception ex)
     {
-        // Hoca'ya gösterirken de işine yarar: neden bağlanamadığını görmek için.
         return Results.Problem($"Database connection FAILED: {ex.Message}");
     }
 });
